@@ -1,0 +1,264 @@
+<!DOCTYPE html>
+<html lang="mr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Smart Face Attendance</title>
+  <script defer src="https://cdn.jsdelivr.net/npm/face-api.js@0.22.2/dist/face-api.min.js"></script>
+  <style>
+    body {
+      font-family: 'Segoe UI', Arial, sans-serif;
+      background: #0f172a;
+      color: #f8fafc;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      min-height: 100vh;
+      margin: 0;
+      padding: 16px;
+    }
+    .card {
+      background: #1e293b;
+      padding: 24px;
+      border-radius: 16px;
+      max-width: 420px;
+      width: 100%;
+      text-align: center;
+      box-shadow: 0 12px 30px rgba(0,0,0,0.45);
+    }
+    h2 { margin-top: 0; color: #38bdf8; }
+    .btn-group {
+      display: flex;
+      gap: 14px;
+      margin: 20px 0;
+    }
+    button {
+      flex: 1;
+      padding: 16px;
+      font-size: 18px;
+      font-weight: bold;
+      border: none;
+      border-radius: 12px;
+      cursor: pointer;
+      transition: 0.2s;
+    }
+    .login-btn { background: #16a34a; color: #fff; }
+    .login-btn:hover:not(:disabled) { background: #15803d; }
+    .logout-btn { background: #dc2626; color: #fff; }
+    .logout-btn:hover:not(:disabled) { background: #b91c1c; }
+    button:disabled { background: #475569; cursor: not-allowed; opacity: 0.6; }
+    video {
+      width: 100%;
+      border-radius: 12px;
+      background: #000;
+      display: none;
+      margin-top: 12px;
+      border: 2px solid #38bdf8;
+    }
+    .greeting {
+      font-size: 22px;
+      font-weight: bold;
+      color: #4ade80;
+      margin-top: 16px;
+      display: none;
+    }
+    .status {
+      margin-top: 14px;
+      padding: 12px;
+      border-radius: 10px;
+      background: #0f172a;
+      font-size: 14px;
+      color: #cbd5e1;
+      line-height: 1.5;
+    }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h2>Employee Attendance</h2>
+    <p style="color:#94a3b8; font-size:14px;">फक्त Login किंवा Logout बटण दाबा</p>
+
+    <div class="btn-group">
+      <button class="login-btn" id="loginBtn" onclick="startScan('LOGIN')" disabled>Login</button>
+      <button class="logout-btn" id="logoutBtn" onclick="startScan('LOGOUT')" disabled>Logout</button>
+    </div>
+
+    <video id="video" autoplay muted playsinline></video>
+
+    <div class="greeting" id="greetingBox"></div>
+    <div class="status" id="statusBox">⏳ AI मॉडेल आणि कर्मचाऱ्यांचे फोटो लोड होत आहेत...</div>
+  </div>
+
+  <script>
+    const SCRIPT_URL = "https://script.google.com/macros/s/AKfycby6JknzSEXzbGc48Xj-08NI1RMiKW7ZxfKCsg6rzPyp3tJ--g_T1d9YNcpF9V_cS3c2Fg/exec";
+
+    const EMPLOYEES = [
+      { empId: "EMP001", empName: "Sayali Wayal", imagePath: "./faces/EMP001.jpg" }
+    ];
+
+    const MODEL_URL = "https://justadudewhohacks.github.io/face-api.js/models";
+
+    let faceMatcher = null;
+    let cameraStream = null;
+    let isScanning = false;
+
+    const statusBox = document.getElementById("statusBox");
+    const greetingBox = document.getElementById("greetingBox");
+    const video = document.getElementById("video");
+    const loginBtn = document.getElementById("loginBtn");
+    const logoutBtn = document.getElementById("logoutBtn");
+
+    async function setupSystem() {
+      try {
+        await Promise.all([
+          faceapi.nets.tinyFaceDetector.loadFromUri(MODEL_URL),
+          faceapi.nets.faceLandmark68Net.loadFromUri(MODEL_URL),
+          faceapi.nets.faceRecognitionNet.loadFromUri(MODEL_URL)
+        ]);
+
+        const labeledDescriptors = [];
+        for (const emp of EMPLOYEES) {
+          try {
+            const img = await faceapi.fetchImage(emp.imagePath);
+            const detection = await faceapi
+              .detectSingleFace(img, new faceapi.TinyFaceDetectorOptions())
+              .withFaceLandmarks()
+              .withFaceDescriptor();
+
+            if (detection) {
+              const label = `${emp.empId}|${emp.empName}`;
+              labeledDescriptors.push(new faceapi.LabeledFaceDescriptors(label, [detection.descriptor]));
+            }
+          } catch (e) {
+            console.warn("Image load failed for:", emp.imagePath);
+          }
+        }
+
+        if (labeledDescriptors.length === 0) {
+          statusBox.innerHTML = "⚠️ GitHub मधील faces/EMP001.jpg फोटो सापडला नाही किंवा चेहरा स्पष्ट नाही.";
+          return;
+        }
+
+        faceMatcher = new faceapi.FaceMatcher(labeledDescriptors, 0.55);
+        loginBtn.disabled = false;
+        logoutBtn.disabled = false;
+        statusBox.innerHTML = "✅ तयार! आता Login किंवा Logout दाबा.";
+      } catch (err) {
+        statusBox.innerHTML = "❌ लोड एरर: " + err.message;
+      }
+    }
+
+    function getGreeting(name, action) {
+      const hr = new Date().getHours();
+      if (action === "LOGOUT") {
+        return `👋 Goodbye, ${name}! Logout यशस्वी.`;
+      }
+      if (hr < 12) return `☀️ Good Morning, ${name}!`;
+      if (hr < 17) return `🌤️ Good Afternoon, ${name}!`;
+      return `🌙 Good Evening, ${name}!`;
+    }
+
+    function getLocation() {
+      return new Promise((resolve) => {
+        if (!navigator.geolocation) return resolve({ latitude: null, longitude: null });
+        navigator.geolocation.getCurrentPosition(
+          (pos) => resolve({ latitude: pos.coords.latitude, longitude: pos.coords.longitude }),
+          () => resolve({ latitude: null, longitude: null }),
+          { enableHighAccuracy: true, timeout: 10000 }
+        );
+      });
+    }
+
+    function stopCamera() {
+      if (cameraStream) {
+        cameraStream.getTracks().forEach(track => track.stop());
+        cameraStream = null;
+      }
+      video.style.display = "none";
+    }
+
+    async function startScan(action) {
+      if (isScanning || !faceMatcher) return;
+      isScanning = true;
+      greetingBox.style.display = "none";
+      loginBtn.disabled = true;
+      logoutBtn.disabled = true;
+
+      try {
+        statusBox.innerHTML = "📷 कॅमेरा सुरू होत आहे... कृपया कॅमेऱ्यासमोर पहा.";
+        cameraStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user" } });
+        video.srcObject = cameraStream;
+        video.style.display = "block";
+
+        await new Promise(r => setTimeout(r, 1200));
+
+        let matchedEmp = null;
+        let matchScore = "";
+        const maxAttempts = 15;
+
+        for (let i = 0; i < maxAttempts; i++) {
+          const detection = await faceapi
+            .detectSingleFace(video, new faceapi.TinyFaceDetectorOptions())
+            .withFaceLandmarks()
+            .withFaceDescriptor();
+
+          if (detection) {
+            const bestMatch = faceMatcher.findBestMatch(detection.descriptor);
+            if (bestMatch.label !== "unknown") {
+              const [empId, empName] = bestMatch.label.split("|");
+              matchedEmp = { empId, empName };
+              matchScore = Math.max(0, Math.round((1 - bestMatch.distance) * 100)) + "%";
+              break;
+            }
+          }
+          await new Promise(r => setTimeout(r, 500));
+        }
+
+        stopCamera();
+
+        if (!matchedEmp) {
+          statusBox.innerHTML = "❌ चेहरा ओळखला गेला नाही. चांगल्या प्रकाशात पुन्हा प्रयत्न करा.";
+          loginBtn.disabled = false;
+          logoutBtn.disabled = false;
+          isScanning = false;
+          return;
+        }
+
+        greetingBox.innerHTML = getGreeting(matchedEmp.empName, action);
+        greetingBox.style.display = "block";
+        statusBox.innerHTML = `📍 ${matchedEmp.empName} (${matchedEmp.empId}) ओळख पटली (Match: ${matchScore}). लोकेशन आणि वेळ Google Sheet मध्ये सेव्ह करत आहे...`;
+
+        const loc = await getLocation();
+
+        await fetch(SCRIPT_URL, {
+          method: "POST",
+          mode: "no-cors",
+          headers: { "Content-Type": "text/plain;charset=utf-8" },
+          body: JSON.stringify({
+            action: action,
+            empId: matchedEmp.empId,
+            empName: matchedEmp.empName,
+            latitude: loc.latitude,
+            longitude: loc.longitude,
+            confidence: matchScore
+          })
+        });
+
+        statusBox.innerHTML = `🎉 ${action} पूर्ण! डेटा Google Sheet मध्ये सेव्ह झाला.<br>Location: ${
+          loc.latitude ? loc.latitude.toFixed(5) + ", " + loc.longitude.toFixed(5) : "Location Blocked/Unavailable"
+        }`;
+
+      } catch (err) {
+        stopCamera();
+        statusBox.innerHTML = "❌ कॅमेरा किंवा नेटवर्क एरर: " + err.message;
+      } finally {
+        loginBtn.disabled = false;
+        logoutBtn.disabled = false;
+        isScanning = false;
+      }
+    }
+
+    setupSystem();
+  </script>
+</body>
+</html>
