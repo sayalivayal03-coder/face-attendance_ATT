@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Smart Face Attendance</title>
-  <script defer src="https://cdn.jsdelivr.net/npm/face-api.js@0.22.2/dist/face-api.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/face-api.js@0.22.2/dist/face-api.min.js"></script>
   <style>
     body {
       font-family: 'Segoe UI', Arial, sans-serif;
@@ -90,7 +90,8 @@
   </div>
 
   <script>
-const SCRIPT_URL = "https://script.google.com/macros/s/AKfycbyXXBjruRL5wHgbi2q6VHBhwToP4lzLWBXdRlEWWojkYPh2Nct4onyElr9TdMPTI34I1Q/exec";
+    const SCRIPT_URL = "https://script.google.com/macros/s/AKfycbyXXBjruRL5wHgbi2q6VHBhwToP4lzLWBXdRlEWWojkYPh2Nct4onyElr9TdMPTI34I1Q/exec";
+
     const EMPLOYEES = [
       { empId: "EMP001", empName: "Sayali Wayal", imagePath: "./faces/EMP001.jpg" }
     ];
@@ -107,8 +108,41 @@ const SCRIPT_URL = "https://script.google.com/macros/s/AKfycbyXXBjruRL5wHgbi2q6V
     const loginBtn = document.getElementById("loginBtn");
     const logoutBtn = document.getElementById("logoutBtn");
 
+    function loadScript(src) {
+      return new Promise((resolve, reject) => {
+        const s = document.createElement("script");
+        s.src = src;
+        s.onload = resolve;
+        s.onerror = reject;
+        document.head.appendChild(s);
+      });
+    }
+
+    async function ensureFaceApiLoaded() {
+      if (typeof faceapi !== "undefined") return;
+
+      const cdnUrls = [
+        "https://cdn.jsdelivr.net/npm/face-api.js@0.22.2/dist/face-api.min.js",
+        "https://unpkg.com/face-api.js@0.22.2/dist/face-api.min.js",
+        "https://cdn.jsdelivr.net/npm/@vladmandic/face-api/dist/face-api.min.js"
+      ];
+
+      for (const url of cdnUrls) {
+        try {
+          await loadScript(url);
+          if (typeof faceapi !== "undefined") return;
+        } catch (e) {
+          console.warn("CDN failed:", url);
+        }
+      }
+
+      throw new Error("face-api.js लायब्ररी लोड होऊ शकली नाही (नेटवर्क किंवा Ad-blocker तपासा).");
+    }
+
     async function setupSystem() {
       try {
+        await ensureFaceApiLoaded();
+
         await Promise.all([
           faceapi.nets.tinyFaceDetector.loadFromUri(MODEL_URL),
           faceapi.nets.faceLandmark68Net.loadFromUri(MODEL_URL),
@@ -216,48 +250,4 @@ const SCRIPT_URL = "https://script.google.com/macros/s/AKfycbyXXBjruRL5wHgbi2q6V
         stopCamera();
 
         if (!matchedEmp) {
-          statusBox.innerHTML = "❌ चेहरा ओळखला गेला नाही. चांगल्या प्रकाशात पुन्हा प्रयत्न करा.";
-          loginBtn.disabled = false;
-          logoutBtn.disabled = false;
-          isScanning = false;
-          return;
-        }
-
-        greetingBox.innerHTML = getGreeting(matchedEmp.empName, action);
-        greetingBox.style.display = "block";
-        statusBox.innerHTML = `📍 ${matchedEmp.empName} (${matchedEmp.empId}) ओळख पटली (Match: ${matchScore}). लोकेशन आणि वेळ Google Sheet मध्ये सेव्ह करत आहे...`;
-
-        const loc = await getLocation();
-
-        await fetch(SCRIPT_URL, {
-          method: "POST",
-          mode: "no-cors",
-          headers: { "Content-Type": "text/plain;charset=utf-8" },
-          body: JSON.stringify({
-            action: action,
-            empId: matchedEmp.empId,
-            empName: matchedEmp.empName,
-            latitude: loc.latitude,
-            longitude: loc.longitude,
-            confidence: matchScore
-          })
-        });
-
-        statusBox.innerHTML = `🎉 ${action} पूर्ण! डेटा Google Sheet मध्ये सेव्ह झाला.<br>Location: ${
-          loc.latitude ? loc.latitude.toFixed(5) + ", " + loc.longitude.toFixed(5) : "Location Blocked/Unavailable"
-        }`;
-
-      } catch (err) {
-        stopCamera();
-        statusBox.innerHTML = "❌ कॅमेरा किंवा नेटवर्क एरर: " + err.message;
-      } finally {
-        loginBtn.disabled = false;
-        logoutBtn.disabled = false;
-        isScanning = false;
-      }
-    }
-
-    setupSystem();
-  </script>
-</body>
-</html>
+          statusBox.innerHTML =
