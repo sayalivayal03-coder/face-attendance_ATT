@@ -1,207 +1,79 @@
-<!DOCTYPE html>
-<html lang="mr">
-<head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Smart Face Attendance</title>
-  <style>
-    body {
-      font-family: 'Segoe UI', Arial, sans-serif;
-      background: #0f172a;
-      color: #f8fafc;
-      display: flex;
-      justify-content: center;
-      align-items: center;
-      min-height: 100vh;
-      margin: 0;
-      padding: 16px;
-    }
-    .card {
-      background: #1e293b;
-      padding: 24px;
-      border-radius: 16px;
-      max-width: 420px;
-      width: 100%;
-      text-align: center;
-      box-shadow: 0 12px 30px rgba(0,0,0,0.45);
-    }
-    h2 { margin-top: 0; color: #38bdf8; }
-    input {
-      width: 100%;
-      box-sizing: border-box;
-      padding: 12px;
-      margin-top: 10px;
-      border-radius: 10px;
-      border: 1px solid #334155;
-      background: #0f172a;
-      color: #f8fafc;
-      font-size: 15px;
-    }
-    .btn-group {
-      display: flex;
-      gap: 14px;
-      margin: 18px 0;
-    }
-    button {
-      flex: 1;
-      padding: 15px;
-      font-size: 17px;
-      font-weight: bold;
-      border: none;
-      border-radius: 12px;
-      cursor: pointer;
-      transition: 0.2s;
-    }
-    .login-btn { background: #16a34a; color: #fff; }
-    .login-btn:hover:not(:disabled) { background: #15803d; }
-    .logout-btn { background: #dc2626; color: #fff; }
-    .logout-btn:hover:not(:disabled) { background: #b91c1c; }
-    button:disabled { background: #475569; cursor: not-allowed; opacity: 0.6; }
-    video, img.preview {
-      width: 100%;
-      border-radius: 12px;
-      background: #000;
-      display: none;
-      margin-top: 12px;
-      border: 2px solid #38bdf8;
-    }
-    .greeting {
-      font-size: 20px;
-      font-weight: bold;
-      color: #4ade80;
-      margin-top: 14px;
-      display: none;
-    }
-    .status {
-      margin-top: 14px;
-      padding: 12px;
-      border-radius: 10px;
-      background: #0f172a;
-      font-size: 14px;
-      color: #cbd5e1;
-      line-height: 1.5;
-    }
-  </style>
-</head>
-<body>
-  <div class="card">
-    <h2>Employee Attendance</h2>
-    <p style="color:#94a3b8; font-size:14px;">नाव/आयडी टाकून Login किंवा Logout दाबा</p>
+const ATT_SHEET = "Attendance";
+const EMP_SHEET = "Employees";
 
-    <input type="text" id="empIdInput" value="EMP001" placeholder="Employee ID (उदा. EMP001)" />
-    <input type="text" id="empNameInput" value="Sayali Wayal" placeholder="Employee Name" />
+function getSheet_(name, headers) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let sheet = ss.getSheetByName(name);
+  if (!sheet) sheet = ss.insertSheet(name);
+  if (sheet.getLastRow() === 0) sheet.appendRow(headers);
+  return sheet;
+}
 
-    <div class="btn-group">
-      <button class="login-btn" id="loginBtn" onclick="startAttendance('LOGIN')">Login</button>
-      <button class="logout-btn" id="logoutBtn" onclick="startAttendance('LOGOUT')">Logout</button>
-    </div>
+function doPost(e) {
+  try {
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const data = JSON.parse(e.postData.contents);
 
-    <video id="video" autoplay muted playsinline></video>
-    <canvas id="canvas" style="display:none;"></canvas>
-    <img id="photoPreview" class="preview" alt="Captured Photo" />
-
-    <div class="greeting" id="greetingBox"></div>
-    <div class="status" id="statusBox">✅ तयार! Login किंवा Logout बटण दाबा.</div>
-  </div>
-
-  <script>
-    const SCRIPT_URL = "https://script.google.com/macros/s/AKfycbyXXBjruRL5wHgbi2q6VHBhwToP4lzLWBXdRlEWWojkYPh2Nct4onyElr9TdMPTI34I1Q/exec";
-
-    const statusBox = document.getElementById("statusBox");
-    const greetingBox = document.getElementById("greetingBox");
-    const video = document.getElementById("video");
-    const canvas = document.getElementById("canvas");
-    const photoPreview = document.getElementById("photoPreview");
-    const loginBtn = document.getElementById("loginBtn");
-    const logoutBtn = document.getElementById("logoutBtn");
-
-    let isBusy = false;
-
-    function getGreeting(name, action) {
-      const hr = new Date().getHours();
-      if (action === "LOGOUT") return `👋 Goodbye, ${name}! Logout यशस्वी.`;
-      if (hr < 12) return `☀️ Good Morning, ${name}!`;
-      if (hr < 17) return `🌤️ Good Afternoon, ${name}!`;
-      return `🌙 Good Evening, ${name}!`;
+    // ---- नवीन Employee Register ----
+    if (data.action === "REGISTER") {
+      const emp = getSheet_(EMP_SHEET, ["Employee ID", "Employee Name", "Descriptor", "Registered On"]);
+      const row = [data.empId, data.empName, JSON.stringify(data.descriptor), new Date()];
+      const ids = emp.getLastRow() > 1
+        ? emp.getRange(2, 1, emp.getLastRow() - 1, 1).getValues().map(r => String(r[0]))
+        : [];
+      const idx = ids.indexOf(String(data.empId));
+      if (idx >= 0) emp.getRange(idx + 2, 1, 1, 4).setValues([row]); // आधीचा असेल तर update
+      else emp.appendRow(row);
+      return json_({ status: "success" });
     }
 
-    function getLocation() {
-      return new Promise((resolve) => {
-        if (!navigator.geolocation) return resolve({ latitude: null, longitude: null });
-        navigator.geolocation.getCurrentPosition(
-          (pos) => resolve({ latitude: pos.coords.latitude, longitude: pos.coords.longitude }),
-          () => resolve({ latitude: null, longitude: null }),
-          { enableHighAccuracy: true, timeout: 10000 }
-        );
-      });
-    }
+    // ---- Login / Logout ----
+    const sheet = getSheet_(ATT_SHEET, [
+      "Date", "Time", "Action", "Employee ID", "Employee Name",
+      "Match Confidence", "Latitude", "Longitude", "Google Maps Link"
+    ]);
 
-    async function startAttendance(action) {
-      if (isBusy) return;
-      isBusy = true;
-      loginBtn.disabled = true;
-      logoutBtn.disabled = true;
-      greetingBox.style.display = "none";
-      photoPreview.style.display = "none";
+    const now = new Date();
+    const tz = ss.getSpreadsheetTimeZone() || Session.getScriptTimeZone() || "Asia/Kolkata";
+    const dateStr = Utilities.formatDate(now, tz, "yyyy-MM-dd");
+    const timeStr = Utilities.formatDate(now, tz, "HH:mm:ss");
 
-      const empId = (document.getElementById("empIdInput").value || "EMP001").trim();
-      const empName = (document.getElementById("empNameInput").value || "Sayali Wayal").trim();
+    const lat = (data.latitude !== null && data.latitude !== undefined) ? data.latitude : "";
+    const lng = (data.longitude !== null && data.longitude !== undefined) ? data.longitude : "";
+    const mapLink = (lat !== "" && lng !== "") ? "https://maps.google.com/?q=" + lat + "," + lng : "";
 
-      let stream = null;
+    sheet.appendRow([
+      dateStr, timeStr, data.action || "", data.empId || "", data.empName || "",
+      data.confidence || "", lat, lng, mapLink
+    ]);
 
-      try {
-        statusBox.innerHTML = "📷 कॅमेरा सुरू होत आहे... कृपया कॅमेऱ्यासमोर पहा.";
-        stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user" } });
-        video.srcObject = stream;
-        video.style.display = "block";
+    return json_({ status: "success" });
+  } catch (err) {
+    return json_({ status: "error", message: err.message });
+  }
+}
 
-        await new Promise((r) => setTimeout(r, 1500));
-
-        canvas.width = video.videoWidth || 480;
-        canvas.height = video.videoHeight || 360;
-        const ctx = canvas.getContext("2d");
-        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-
-        const photoBase64 = canvas.toDataURL("image/jpeg", 0.6);
-        photoPreview.src = photoBase64;
-        photoPreview.style.display = "block";
-
-        stream.getTracks().forEach((t) => t.stop());
-        video.style.display = "none";
-
-        greetingBox.innerHTML = getGreeting(empName, action);
-        greetingBox.style.display = "block";
-        statusBox.innerHTML = `📍 ${empName} (${empId}) — लोकेशन आणि वेळ Google Sheet मध्ये सेव्ह करत आहे...`;
-
-        const loc = await getLocation();
-
-        await fetch(SCRIPT_URL, {
-          method: "POST",
-          mode: "no-cors",
-          headers: { "Content-Type": "text/plain;charset=utf-8" },
-          body: JSON.stringify({
-            action: action,
-            empId: empId,
-            empName: empName,
-            latitude: loc.latitude,
-            longitude: loc.longitude,
-            photo: photoBase64
-          })
+function doGet(e) {
+  try {
+    if (e && e.parameter && e.parameter.action === "employees") {
+      const emp = getSheet_(EMP_SHEET, ["Employee ID", "Employee Name", "Descriptor", "Registered On"]);
+      const employees = [];
+      if (emp.getLastRow() > 1) {
+        const rows = emp.getRange(2, 1, emp.getLastRow() - 1, 3).getValues();
+        rows.forEach(r => {
+          if (r[0] && r[2]) {
+            employees.push({ empId: String(r[0]), name: String(r[1]), descriptor: JSON.parse(r[2]) });
+          }
         });
-
-        statusBox.innerHTML = `🎉 ${action} पूर्ण! डेटा Google Sheet मध्ये पाठवला.<br>Location: ${
-          loc.latitude ? loc.latitude.toFixed(5) + ", " + loc.longitude.toFixed(5) : "Location Blocked/Unavailable"
-        }`;
-      } catch (err) {
-        if (stream) stream.getTracks().forEach((t) => t.stop());
-        video.style.display = "none";
-        statusBox.innerHTML = "❌ एरर: " + err.message;
-      } finally {
-        loginBtn.disabled = false;
-        logoutBtn.disabled = false;
-        isBusy = false;
       }
+      return json_({ employees: employees });
     }
-  </script>
-</body>
-</html>
+    return ContentService.createTextOutput("Face Attendance API is running.").setMimeType(ContentService.MimeType.TEXT);
+  } catch (err) {
+    return json_({ employees: [], error: err.message });
+  }
+}
+
+function json_(obj) {
+  return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
+}
